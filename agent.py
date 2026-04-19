@@ -53,20 +53,20 @@ agent = create_agent(
     checkpointer=checkpointer,
 )
 
-thread_1 = {"configurable": {"thread_id": "demo-1"}}
+thread1 = {"configurable": {"thread_id": "demo-1"}}
 thread_2 = {"configurable": {"thread_id": "demo-2"}}
 
 print("\n===== Turn 1 (thread demo-1): 自我介绍 =====")
 result = agent.invoke(
     {"messages": [{"role": "user", "content": "我叫小明，记住我的名字"}]},
-    config=thread_1,
+    config=thread1,
 )
 result["messages"][-1].pretty_print()
 
 print("\n===== Turn 2 (thread demo-1): 测试记忆 =====")
 result = agent.invoke(
     {"messages": [{"role": "user", "content": "我叫什么名字？"}]},
-    config=thread_1,
+    config=thread1,
 )
 result["messages"][-1].pretty_print()
 
