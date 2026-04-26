@@ -1,7 +1,7 @@
 """摘要压缩 hook，将老消息压缩为摘要。
 
 Best practice：
-1. 用 ``llm_input_messages`` 投影到 LLM，而非修改 state（避免污染 Saver 的全量历史）。
+1. 用 ``llm_input_messages`` 投影到 LLM，而非修改 state（避免污染 Checkpointer/Saver 的全量历史）。
 2. 摘要本身可以选择性写回 state（用 RemoveMessage + 新 SystemMessage），
    作为永久性压缩；本实现默认走纯投影模式，更安全可恢复。
 3. 摘要模型用小模型，trigger_threshold 设大一点避免频繁触发。
@@ -41,7 +41,7 @@ def create_summarization_hook(
 
     返回值约定：
         返回 ``{"llm_input_messages": [...]}``，仅作为本次 LLM 调用的视图。
-        Saver 中仍是全量历史，下一轮调用还会重新基于全量做摘要（结果可缓存）。
+        Checkpointer/Saver 中仍是全量历史，下一轮调用还会重新基于全量做摘要（结果可缓存）。
 
     流程：
         1. 消息数 <= trigger_threshold → 不处理（返回空 dict 表示不修改）

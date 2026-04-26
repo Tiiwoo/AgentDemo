@@ -9,6 +9,8 @@
 
 Checkpointer 不只是"对话历史存哪里"。它是 LangGraph 实现 **事件溯源 + 状态机快照** 的核心机制。
 
+术语上，很多官方或社区实现会叫 `SomethingSaver`（如 `MemorySaver`、`SqliteSaver`），框架参数则叫 `checkpointer`。在本文里，**Saver 和 Checkpointer 指同一类组件**：实现 `BaseCheckpointSaver` 协议、负责保存/读取 checkpoint 的适配器。`Saver` 不是 Checkpointer 之外的第二套存储。
+
 它解决三类问题：
 
 | 问题 | 没有 Checkpointer 时 | 有 Checkpointer |
@@ -22,9 +24,9 @@ Checkpointer 不只是"对话历史存哪里"。它是 LangGraph 实现 **事件
 
 ---
 
-## 二、为什么 Saver 必须存全量历史（best practice）
+## 二、为什么 Checkpointer/Saver 必须存全量历史（best practice）
 
-**核心原则：Saver 是真相，Hook 是视图。**
+**核心原则：Checkpointer/Saver 是真相，Hook 是视图。**
 
 ```
 ❌ 反例：写入前裁剪
@@ -422,7 +424,7 @@ pending writes 的 `value_type` 也同理。否则 serializer 会看到 `b"msgpa
 ```python
 ❌ class MyCheckpointer:
        def put(self, config, ...):
-           with self.lock:  # 锁在 Saver 内 → 粒度错位（保护不到 LLM 调用）
+           with self.lock:  # 锁在 Checkpointer 内 → 粒度错位（保护不到 LLM 调用）
                ...
 
 ✅ # 锁在 invoke 外面包

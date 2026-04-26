@@ -33,7 +33,9 @@
 
 ---
 
-## 二、为什么"Saver 全量 + Hook 投影"是 best practice
+## 二、为什么"Checkpointer/Saver 全量 + Hook 投影"是 best practice
+
+这里的 `Saver` 是 `BaseCheckpointSaver` 实现类常见命名，和框架参数里的 `checkpointer` 是同一角色，不是额外存储层。
 
 ```
 ❌ 反例 1：直接裁剪后存

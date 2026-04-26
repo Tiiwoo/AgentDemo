@@ -5,7 +5,7 @@ Best practice：返回 ``{"llm_input_messages": ...}`` 而不是 ``{"messages": 
 - 直接返回 ``{"messages": ...}`` 会触发 ``add_messages`` reducer 把裁剪后的消息
   当成"追加"，导致 state 被破坏。
 
-Saver 始终存全量历史，hook 只是按需投影。这是 CQRS 模式的经典应用。
+Checkpointer/Saver 始终存全量历史，hook 只是按需投影。这是 CQRS 模式的经典应用。
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ def create_trimming_hook(
 
     返回值约定：
         返回 ``{"llm_input_messages": [...]}``，仅作为本次 LLM 调用的视图，
-        不会回写 state，从而保证 Saver 中存的仍是全量历史。
+        不会回写 state，从而保证 Checkpointer/Saver 中存的仍是全量历史。
     """
 
     def hook(state: dict[str, Any]) -> dict[str, Any]:

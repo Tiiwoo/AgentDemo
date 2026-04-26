@@ -34,6 +34,9 @@ from langgraph.checkpoint.base import (
 class SimpleSqliteSaver(BaseCheckpointSaver):
     """把 checkpoint 存到本地 SQLite 文件的 saver 实现。
 
+    这里的 "Saver" 是 LangGraph 生态里的历史命名；传给 agent 时仍然作为
+    `checkpointer` 使用，不代表 Checkpointer 之外还有另一层存储。
+
     用法：
         saver = SimpleSqliteSaver("data/checkpoints.db")
         agent = create_agent(..., checkpointer=saver)

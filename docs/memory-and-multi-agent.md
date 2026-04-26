@@ -40,9 +40,11 @@
 
 ---
 
-## 二、Saver vs Memory：一句话关系
+## 二、Checkpointer/Saver vs Memory：一句话关系
 
-> **Saver 负责"存什么"，Memory 策略负责"送什么给模型"。两者职责完全分开，互不干扰。**
+> **Checkpointer/Saver 负责"存什么"，Memory 策略负责"送什么给模型"。两者职责完全分开，互不干扰。**
+
+`Saver` 是很多 LangGraph 持久化实现的历史命名，如 `SimpleSqliteSaver` / `InMemorySaver` / `PostgresSaver`。它和参数名 `checkpointer` 是同一角色，都是 checkpoint 持久化适配器。
 
 ### 流水线视角
 
@@ -57,7 +59,7 @@
     ↓
 [4] 回复追加进 state.messages
     ↓
-[5] Saver 把整个 state（完整历史）落盘  ← Checkpointer
+[5] Checkpointer/Saver 把整个 state（完整历史）落盘
     ↓
    (下一轮)
 ```
@@ -65,11 +67,11 @@
 | 步骤 | 操作的对象 | 谁负责 |
 |---|---|---|
 | [2] 送给 LLM | 完整历史的**精简版** | pre_model_hook |
-| [5] 存到数据库 | **完整原始历史** | Saver |
+| [5] 存到数据库 | **完整原始历史** | Checkpointer/Saver |
 
 ### 为什么要分开
 
-- **Saver 存全量** → 任何时候能恢复完整状态、time-travel、换策略不丢数据
+- **Checkpointer/Saver 存全量** → 任何时候能恢复完整状态、time-travel、换策略不丢数据
 - **Hook 投影** → 控制 token 用量、不破坏存储
 
 类比数据库：**先把所有数据存全（持久化），查询时只取需要的字段（投影）**。
@@ -449,8 +451,8 @@ app = graph.compile(checkpointer=checkpointer)
 
 ## 七、关键 Take-aways
 
-1. **四个独立层**：多 agent / 单 agent / hook / saver / store —— 别混在一起
-2. **Saver 存全量，hook 投影**：换 hook 策略不影响存储
+1. **四个独立层**：多 agent / 单 agent / hook / checkpointer / store —— 别混在一起
+2. **Checkpointer/Saver 存全量，hook 投影**：换 hook 策略不影响存储
 3. **Memory 一词有三种含义**：会话内（checkpointer）/ 上下文管理（hook）/ 跨会话（Store）
 4. **多 agent 是图的延伸**：subgraph + Command + handoff，没有新魔法
 5. **`checkpoint_ns` 是为多 agent 准备的命名空间**，单 agent 时永远是 `""`

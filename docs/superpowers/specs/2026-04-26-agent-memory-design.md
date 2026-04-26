@@ -77,7 +77,7 @@
 
 1. **Agent 实例完全无状态**：所有状态外置，请求可落到任意实例
 2. **每层独立可替换**：替换公司 DB 时只改对应实现文件
-3. **Saver 存全量，Hook 投影**：完整历史存储，按需裁剪送给 LLM
+3. **Checkpointer/Saver 存全量，Hook 投影**：完整历史存储，按需裁剪送给 LLM
 4. **向量检索与 KV 解耦**：Store 的 KV 操作不依赖向量能力
 
 ---
@@ -386,7 +386,7 @@ store.search(namespace, query, limit)
 ### 6.1 设计思路
 
 通过 `pre_model_hook` 在每次调用 LLM 前裁剪/压缩消息，防止上下文溢出。
-Saver 始终存全量历史，hook 只影响"这次送给 LLM 的内容"。
+Checkpointer/Saver 始终存全量历史，hook 只影响"这次送给 LLM 的内容"。
 
 ### 6.2 消息裁剪（Trimming）
 

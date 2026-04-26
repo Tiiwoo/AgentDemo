@@ -209,13 +209,15 @@
 
 实现上，`agent_memory/agent.py::build_agent` 每次 `invoke` 都通过传入的 `config.configurable.thread_id` 从 Checkpointer 反序列化 state，结束后再写回。**所有跨请求信息都强制经过外部存储**，使 Pod 完全可被替换。
 
-### 4.2 为什么 Saver 存全量、Hook 投影
+### 4.2 为什么 Checkpointer/Saver 存全量、Hook 投影
 
-LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：即任意历史 checkpoint + 后续 writes 必须能复现执行。如果 Saver 只存裁剪过的消息，重放会丢失上下文，甚至触发不一致的工具调用。
+LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：即任意历史 checkpoint + 后续 writes 必须能复现执行。如果 Checkpointer/Saver 只存裁剪过的消息，重放会丢失上下文，甚至触发不一致的工具调用。
+
+这里的 Saver 不是额外一层，而是 `BaseCheckpointSaver` 实现类常见的历史命名。本文把 `Saver` 和 `Checkpointer` 视为同一类组件：它们都负责 checkpoint 的保存和恢复。
 
 因此本系统坚持：
 
-- **Saver（`checkpointer/postgres.py`、`redis.py`）** 序列化 **完整 state**（含全部历史消息），通过 `self.serde.dumps_typed()` 配对存取。
+- **Checkpointer/Saver（`checkpointer/postgres.py`、`redis.py`）** 序列化 **完整 state**（含全部历史消息），通过 `self.serde.dumps_typed()` 配对存取。
 - **Middleware（`middleware/trimming.py`、`summarization.py`）** 在调用 LLM 前对消息做 **只读投影**，结果不写回 state。
 
 这种「**存储全量、消费投影**」模式带来：
@@ -372,14 +374,14 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 2. 这条信息要让用户下次新会话也能用 → 写 Store
 3. 这条信息只对当前问题相关 → 临时塞进 prompt 即可，不用持久化
 
-### 8.2 为什么"Saver 存全量 + Hook 投影"是核心 best practice
+### 8.2 为什么"Checkpointer/Saver 存全量 + Hook 投影"是核心 best practice
 
 ```
-❌ 反模式：Saver 写入前裁剪
+❌ 反模式：Checkpointer 写入前裁剪
     user → trim → save → LLM
     问题：丢失上下文，无法恢复，无法 time-travel
 
-✅ 正模式：Saver 全量，Hook 投影
+✅ 正模式：Checkpointer 全量，Hook 投影
     user → save (full) → hook (project) → LLM
     好处：存储是真相，每次调用按需裁剪，互不影响
 ```
@@ -428,7 +430,7 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 ### 8.5 Best Practice 总览（10 条核心准则）
 
 1. **拆开 Context 和 Memory**：先问"这次需要的视图"还是"持久的事实"
-2. **存全量裁视图**：Saver 永远存原始消息，Hook 决定送什么给 LLM
+2. **存全量裁视图**：Checkpointer/Saver 永远存原始消息，Hook 决定送什么给 LLM
 3. **短期靠 Checkpointer，长期靠 Store**：thread 内续聊和跨 thread 偏好用不同的层
 4. **向量与 KV 解耦**：事实在 KV，向量是可重建索引
 5. **降级要显式**：embedding 挂了自动走 ILIKE，但要打 metric/alert
@@ -440,10 +442,10 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 
 ### 8.6 反例集合（生产事故复盘式）
 
-**事故 1：直接在 Saver 里裁消息**
+**事故 1：直接在 Checkpointer/Saver 里裁消息**
 - 现象：用户问"我们之前讨论过 X 吗？"，Agent 答不上来
-- 根因：写入前已经把老消息丢了，Saver 里就没存
-- 修复：移除 Saver 内的裁剪逻辑，改用 hook 在调用 LLM 前投影
+- 根因：写入前已经把老消息丢了，Checkpointer 里就没存
+- 修复：移除 Checkpointer 内的裁剪逻辑，改用 hook 在调用 LLM 前投影
 
 **事故 2：向量字段塞主表**
 - 现象：迁移到公司内部 DB（无 pgvector）时整个 Store 重写

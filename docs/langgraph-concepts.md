@@ -6,6 +6,20 @@
 
 ## 核心概念定义
 
+### Checkpointer / Saver —— 同一角色的两种叫法
+
+在 LangGraph 语境里，`checkpointer` 和很多实现名里的 `Saver` 基本指同一类组件：**checkpoint 持久化适配器**。
+
+```text
+checkpoint = 被保存的状态快照
+checkpointer/saver = 保存、读取、列出 checkpoint 的组件
+DB / Redis / SQLite = checkpointer 背后的存储介质
+```
+
+所以 `SimpleSqliteSaver`、`InMemorySaver`、`PostgresSaver`、`PostgresCheckpointer` 都是在实现同一类协议。框架参数通常叫 `checkpointer=...`，具体类名历史上常带 `Saver`，不要把它们理解成两套机制。
+
+本文后面如果写到 Saver，都是指“某个 `BaseCheckpointSaver` / checkpointer 实现”，不是 Checkpointer 之外的额外层。
+
 ### State —— 一个 dict
 
 **State 就是一个 Python 字典，记录 agent "此刻"的数据**。
@@ -55,6 +69,23 @@ model → tool → model → tool → model → (结束)
 每个 task 执行完，LangGraph 会把"此刻的 state"拍一张快照存起来。这张快照就是 checkpoint。
 
 每个 checkpoint 记录自己的 `parent_checkpoint_id`，串成一条**链**，支持回溯。
+
+### Thread ID / Session / User —— 三个边界
+
+`thread_id` 不是 Python 线程，而是 LangGraph 用来隔离一条执行历史的 ID。业务上通常可以把一个 `thread_id` 映射成一个会话 / 工单 / 聊天窗口。
+
+| 概念 | 负责什么 | 常见例子 |
+|---|---|---|
+| `user_id` | 用户身份 | `user-42` |
+| `session_id` | 产品层的一次会话 | 浏览器 tab、IM 会话、工单 |
+| `thread_id` | LangGraph 的短期状态边界 | `session_id` 或 `ticket_id` |
+| Store namespace | 长期记忆边界 | `("user-42", "preferences")` |
+
+同一个用户多次和 agent 对话时：
+
+- 复用同一个 `thread_id`：算同一条对话线，会从该 thread 最新 checkpoint 续聊。
+- 换一个新的 `thread_id`：短期上下文重新开始，旧 thread 的 messages 不会自动带过来。
+- 长期偏好要跨 thread 共享：写入 Store，而不是塞进 Checkpointer。
 
 ### Writes —— 节点执行过程中的中间写入
 
