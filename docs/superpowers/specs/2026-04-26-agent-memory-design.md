@@ -18,7 +18,7 @@
 
 ### 目标
 
-在现有 LangChain/LangGraph 体系上，搭建一个**分层、可替换**的 memory/context 管理骨架：
+在现有 LangChain/LangGraph 体系上，搭建一个**模块化、可替换**的 memory/context 管理骨架：
 
 - 提供自定义 Checkpointer 和 Store 基类，明确接口契约
 - 用 PostgreSQL + Redis 做参考实现，方便对照移植到公司内部组件
@@ -49,7 +49,7 @@
        │              │              │
        ▼              ▼              ▼
 ┌─────────────────────────────────────────────────────┐
-│                   集中式存储层                        │
+│                   集中式基础设施                        │
 │                                                     │
 │  ┌───────────────────┐  ┌─────────────────────────┐ │
 │  │ Redis/缓存         │  │ PostgreSQL/分布式DB      │ │
@@ -64,9 +64,11 @@
 └─────────────────────────────────────────────────────┘
 ```
 
-### 四层职责
+### 四个模块职责
 
-| 层 | 职责 | 对应目录 |
+这些模块是职责划分，不是上下级调用链。Checkpointer 和 Store 是并列的持久化入口：前者服务 LangGraph thread 内状态，后者服务跨 thread 长期记忆。
+
+| 模块 | 职责 | 对应目录 |
 |---|---|---|
 | Context 管理 | 控制送给 LLM 的消息量，防上下文溢出 | `middleware/` |
 | 短期记忆 | thread 内 state 快照，支持续聊和崩溃恢复 | `checkpointer/` |
@@ -76,17 +78,17 @@
 ### 核心原则
 
 1. **Agent 实例完全无状态**：所有状态外置，请求可落到任意实例
-2. **每层独立可替换**：替换公司 DB 时只改对应实现文件
+2. **每个模块独立可替换**：替换公司 DB 时只改对应实现文件
 3. **Checkpointer/Saver 存全量，Hook 投影**：完整历史存储，按需裁剪送给 LLM
 4. **向量检索与 KV 解耦**：Store 的 KV 操作不依赖向量能力
 
 ---
 
-## 三、Checkpointer 层（短期记忆）
+## 三、Checkpointer 模块（短期记忆）
 
 ### 3.1 自定义基类
 
-在 LangGraph 的 `BaseCheckpointSaver` 之上再包一层，增加分布式场景必需的生命周期接口。
+在 LangGraph 的 `BaseCheckpointSaver` 协议之上提供自定义基类，增加分布式场景必需的生命周期接口。
 
 ```python
 # checkpointer/base.py
@@ -176,7 +178,7 @@ CREATE TABLE IF NOT EXISTS writes (
 
 ---
 
-## 四、Store 层（长期记忆）
+## 四、Store 模块（长期记忆）
 
 ### 4.1 自定义基类
 
@@ -302,7 +304,7 @@ namespace 是一个 tuple，用于隔离不同用户/不同类型的记忆：
 
 ---
 
-## 五、向量检索层（Embedding Backend）
+## 五、向量检索模块（Embedding Backend）
 
 ### 5.1 抽象接口
 
@@ -381,7 +383,7 @@ store.search(namespace, query, limit)
 
 ---
 
-## 六、Middleware 层（Context 管理）
+## 六、Middleware 模块（Context 管理）
 
 ### 6.1 设计思路
 
@@ -650,7 +652,7 @@ dependencies = [
 
 | 文档 | 内容 | 目标读者 |
 |---|---|---|
-| `architecture.md` | 四层架构、数据流图、部署拓扑、设计决策 | 架构师/Tech Lead |
+| `architecture.md` | 模块架构、数据流图、部署拓扑、设计决策 | 架构师/Tech Lead |
 | `checkpointer-guide.md` | 接口契约、表结构、PG/Redis 实现详解、自定义检查清单 | 后端开发 |
 | `store-guide.md` | KV 接口、namespace 设计、向量检索集成、自定义检查清单 | 后端开发 |
 | `distributed-guide.md` | 无状态设计、连接池计算、分布式锁、并发控制、监控 | 运维/SRE |

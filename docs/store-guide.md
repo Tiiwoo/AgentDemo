@@ -615,7 +615,7 @@ class PgvectorEmbeddingBackend(EmbeddingBackend):
 
 ## 十一、为什么这样设计 Store（Why & Best Practice）
 
-### 11.1 为什么需要独立的"长期记忆"层（不是把所有东西塞进 Checkpointer）
+### 11.1 为什么需要独立的"长期记忆"模块（不是把所有东西塞进 Checkpointer）
 
 很多团队第一反应是"消息历史 + 用户偏好都存 Checkpointer 不就行了"。这是地雷。
 
@@ -721,7 +721,7 @@ search(ns, query_vector, limit) → keys
 
 **Best practice**：
 - 实现里**不要**做 KV 查询（用户传 key 进来 → 自己只查向量库）
-- KV 查询由 Store 层做，因为 Store 才有 KV 连接
+- KV 查询由 Store 模块做，因为 Store 才有 KV 连接
 - 这样 EmbeddingBackend 实现可以纯无状态部署在 GPU 节点
 
 ### 11.6 Best Practice 速查清单

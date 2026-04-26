@@ -8,9 +8,9 @@
 
 ## 一、总览
 
-本系统在 LangChain / LangGraph 之上构建了一套 **分层、可替换、面向分布式部署** 的 Agent 记忆与上下文管理骨架。整体划分为四个可替换模块，分别承担：上下文裁剪、短期状态、长期记忆、语义检索。
+本系统在 LangChain / LangGraph 之上构建了一套 **模块化、可替换、面向分布式部署** 的 Agent 记忆与上下文管理骨架。整体划分为四个可替换模块，分别承担：上下文裁剪、短期状态、长期记忆、语义检索。
 
-图中上下排列只是阅读顺序，不代表调用链或依赖链。尤其是 **Checkpointer 和 Store 是并列的持久化入口**：Checkpointer 负责 LangGraph thread 内状态恢复，Store 负责跨 thread 的长期记忆。
+图中 Checkpointer 和 Store 横向并列，表示它们都是 Agent Runtime 旁边的持久化接口，不是上下级关系：Checkpointer 负责 LangGraph thread 内状态恢复，Store 负责跨 thread 的长期记忆。
 
 ### 1.1 四个模块架构图
 
@@ -23,32 +23,29 @@
                               ▼
 ┌──────────────────────────────────────────────────────────────────┐
 │                         Agent Runtime                             │
-│        agent_memory/agent.py · build_agent(...)                   │
-│   ┌─────────────────────────────────────────────────────────┐    │
-│   │ ① Context 层（middleware/）                              │    │
-│   │   · TrimmingMiddleware    -> 按 token 裁剪              │    │
-│   │   · SummarizationMiddleware -> 历史摘要折叠             │    │
-│   │   职责：决定真正喂给 LLM 的消息子集（投影）              │    │
-│   └─────────────────────────────────────────────────────────┘    │
-│   ┌─────────────────────────────────────────────────────────┐    │
-│   │ ② Checkpointer 模块（checkpointer/）                     │    │
-│   │   · BaseCustomCheckpointer (base.py)                    │    │
-│   │   · PostgresCheckpointer   (postgres.py)                │    │
-│   │   · RedisCheckpointer      (redis.py)                   │    │
-│   │   职责：thread 内 state 全量快照 + writes 中间结果       │    │
-│   └─────────────────────────────────────────────────────────┘    │
-│   ┌─────────────────────────────────────────────────────────┐    │
-│   │ ③ Store 模块（store/）                                   │    │
-│   │   · BaseCustomStore (base.py) · StoreItem               │    │
-│   │   · PostgresStore   (postgres.py)                       │    │
-│   │   职责：跨 thread 的长期 KV 记忆 (namespace, key)→value │    │
-│   └─────────────────────────────────────────────────────────┘    │
-│   ┌─────────────────────────────────────────────────────────┐    │
-│   │ ④ Embedding 层（store/embedding.py）                     │    │
-│   │   · EmbeddingBackend                                    │    │
-│   │   · SimpleEmbeddingBackend / 可替换 Milvus、ES、pgvector │   │
-│   │   职责：向量化 + 语义检索，独立于 KV 存储                │    │
-│   └─────────────────────────────────────────────────────────┘    │
+│        agent_memory/agent.py · create_config_assistant(...)       │
+│                                                                  │
+│  ┌────────────────────────────────────────────────────────────┐  │
+│  │ Runtime Core                                               │  │
+│  │ · model / tool node 循环                                    │  │
+│  │ · Context 模块：middleware/trimming.py、summarization.py    │  │
+│  │   只决定本次喂给 LLM 的消息投影，不持久化 state             │  │
+│  └──────────────────────────────┬─────────────────────────────┘  │
+│                                 │                                │
+│     并列可替换模块（接口并列，互不派生数据）                    │
+│  ┌──────────────────────────────┐  ┌──────────────────────────┐ │
+│  │ Checkpointer / Saver          │  │ Store                    │ │
+│  │ checkpointer/                 │  │ store/                   │ │
+│  │ · thread 内 state 快照        │  │ · 跨 thread 长期 KV 记忆 │ │
+│  │ · pending writes 崩溃恢复     │  │ · namespace + key        │ │
+│  │ · LangGraph 自动读写          │  │ · 工具/业务显式读写      │ │
+│  └──────────────────────────────┘  └─────────────┬────────────┘ │
+│                                                   │ 可选语义索引 │
+│                                      ┌────────────▼────────────┐ │
+│                                      │ EmbeddingBackend        │ │
+│                                      │ store/embedding.py      │ │
+│                                      │ Milvus / ES / pgvector  │ │
+│                                      └─────────────────────────┘ │
 └─────────────────────────────┬────────────────────────────────────┘
                               │
                               ▼
@@ -62,12 +59,12 @@
 
 四个模块之间通过 **接口抽象 + 依赖注入** 解耦，任何一个模块的替换均不应触及其他模块：
 
-- **Context 层** 是纯函数式的「消息投影器」，不持有状态。
+- **Context 模块** 是纯函数式的「消息投影器」，不持有状态。
 - **Checkpointer 模块** 是 thread 维度的「状态机快照」，由 LangGraph runtime 自动读写，强一致、可恢复。
 - **Store 模块** 是 user/tenant 维度的「KV 长期记忆」，由工具、middleware 或业务逻辑按需读写，最终一致、可命名空间隔离。
-- **Embedding 层** 是 Store 的可选副本索引，纯读链路。
+- **Embedding 模块** 是 Store 的可选副本索引，纯读链路。
 
-换句话说，Store 不是 Checkpointer 的下层，也不会从 Checkpointer 自动派生数据。它们只是都挂在 Agent Runtime 旁边：一个保存“这条 thread 运行到哪里了”，另一个保存“这个用户/团队长期知道什么”。
+换句话说，Store 不是 Checkpointer 的子模块，也不会从 Checkpointer 自动派生数据。它们只是都挂在 Agent Runtime 旁边：一个保存“这条 thread 运行到哪里了”，另一个保存“这个用户/团队长期知道什么”。
 
 ---
 
@@ -258,9 +255,9 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 
 ---
 
-## 五、每层职责对照表
+## 五、模块职责对照表
 
-| 层 | 主要类 / 文件 | 写入触发 | 读取触发 | 一致性 | 失效域 | 替换成本 |
+| 模块 | 主要类 / 文件 | 写入触发 | 读取触发 | 一致性 | 失效域 | 替换成本 |
 |---|---|---|---|---|---|---|
 | Context | `middleware/trimming.py`、`middleware/summarization.py` | 不写 | 每次 LLM 调用前 | N/A（纯函数） | 进程内 | 极低，热替换 |
 | Checkpointer | `checkpointer/base.py::BaseCustomCheckpointer`、`postgres.py`、`redis.py` | 每个节点 / 每个 turn | turn 开始 / 重放 | thread 内强一致 | thread | 实现 7 个接口 |
@@ -344,7 +341,7 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 - PG 作为 L2：异步双写或 CDC 落库，承担审计与冷查询。
 - 故障切换时，新实例先查 Redis，未命中再回源 PG，并回填 Redis。
 
-实现层面只需在 `BaseCustomCheckpointer` 之上再包一个 `LayeredCheckpointer`，保持上层 Agent 完全无感。
+实现层面只需组合一个 `LayeredCheckpointer` 适配器，保持 Agent 调用方完全无感。
 
 ---
 
@@ -356,7 +353,7 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 | 长期记忆后端 | 新增 `store/<vendor>.py`，继承 `BaseCustomStore` | Agent / Checkpointer / Middleware |
 | 向量后端 | 新增 `EmbeddingBackend` 实现，注入 Store | Store KV 逻辑 |
 | 上下文裁剪策略 | 新增 `middleware/<strategy>.py` | Checkpointer / Store |
-| LLM Provider | 改 `agent_memory/agent.py` 内的 model 构造 | 其他三层 |
+| LLM Provider | 改 `agent_memory/agent.py` 内的 model 构造 | 其他模块 |
 
 > 任何新增实现都应同时补：`setup()` 幂等性测试、`ping()` 接监控、序列化往返测试（`dumps_typed` ↔ `loads_typed`）。
 
@@ -436,7 +433,7 @@ LangGraph 的 `BaseCheckpointSaver` 语义要求 **可重放 (replayable)**：�
 
 1. **拆开 Context 和 Memory**：先问"这次需要的视图"还是"持久的事实"
 2. **存全量裁视图**：Checkpointer/Saver 永远存原始消息，Hook 决定送什么给 LLM
-3. **短期靠 Checkpointer，长期靠 Store**：thread 内续聊和跨 thread 偏好用不同的层
+3. **短期靠 Checkpointer，长期靠 Store**：thread 内续聊和跨 thread 偏好用不同的模块
 4. **向量与 KV 解耦**：事实在 KV，向量是可重建索引
 5. **降级要显式**：embedding 挂了自动走 ILIKE，但要打 metric/alert
 6. **Agent 实例完全无状态**：任何进程内缓存都是地雷
