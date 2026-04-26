@@ -8,9 +8,11 @@
 
 ## 一、总览
 
-本系统在 LangChain / LangGraph 之上构建了一套 **分层、可替换、面向分布式部署** 的 Agent 记忆与上下文管理骨架。整体划分为四层，自上而下分别承担：上下文裁剪、短期状态、长期记忆、语义检索。
+本系统在 LangChain / LangGraph 之上构建了一套 **分层、可替换、面向分布式部署** 的 Agent 记忆与上下文管理骨架。整体划分为四个可替换模块，分别承担：上下文裁剪、短期状态、长期记忆、语义检索。
 
-### 1.1 四层架构图
+图中上下排列只是阅读顺序，不代表调用链或依赖链。尤其是 **Checkpointer 和 Store 是并列的持久化入口**：Checkpointer 负责 LangGraph thread 内状态恢复，Store 负责跨 thread 的长期记忆。
+
+### 1.1 四个模块架构图
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
@@ -29,14 +31,14 @@
 │   │   职责：决定真正喂给 LLM 的消息子集（投影）              │    │
 │   └─────────────────────────────────────────────────────────┘    │
 │   ┌─────────────────────────────────────────────────────────┐    │
-│   │ ② Checkpointer 层（checkpointer/）                       │    │
+│   │ ② Checkpointer 模块（checkpointer/）                     │    │
 │   │   · BaseCustomCheckpointer (base.py)                    │    │
 │   │   · PostgresCheckpointer   (postgres.py)                │    │
 │   │   · RedisCheckpointer      (redis.py)                   │    │
 │   │   职责：thread 内 state 全量快照 + writes 中间结果       │    │
 │   └─────────────────────────────────────────────────────────┘    │
 │   ┌─────────────────────────────────────────────────────────┐    │
-│   │ ③ Store 层（store/）                                     │    │
+│   │ ③ Store 模块（store/）                                   │    │
 │   │   · BaseCustomStore (base.py) · StoreItem               │    │
 │   │   · PostgresStore   (postgres.py)                       │    │
 │   │   职责：跨 thread 的长期 KV 记忆 (namespace, key)→value │    │
@@ -58,12 +60,14 @@
 
 ### 1.2 设计要旨
 
-四层之间通过 **接口抽象 + 依赖注入** 解耦，任何一层的替换均不应触及其他层：
+四个模块之间通过 **接口抽象 + 依赖注入** 解耦，任何一个模块的替换均不应触及其他模块：
 
 - **Context 层** 是纯函数式的「消息投影器」，不持有状态。
-- **Checkpointer 层** 是 thread 维度的「状态机快照」，强一致、可恢复。
-- **Store 层** 是 user/tenant 维度的「KV 长期记忆」，最终一致、可命名空间隔离。
+- **Checkpointer 模块** 是 thread 维度的「状态机快照」，由 LangGraph runtime 自动读写，强一致、可恢复。
+- **Store 模块** 是 user/tenant 维度的「KV 长期记忆」，由工具、middleware 或业务逻辑按需读写，最终一致、可命名空间隔离。
 - **Embedding 层** 是 Store 的可选副本索引，纯读链路。
+
+换句话说，Store 不是 Checkpointer 的下层，也不会从 Checkpointer 自动派生数据。它们只是都挂在 Agent Runtime 旁边：一个保存“这条 thread 运行到哪里了”，另一个保存“这个用户/团队长期知道什么”。
 
 ---
 
@@ -90,6 +94,7 @@
            ▼
 ┌───────────────────────────────────────────┐
 │  ③ Store.search(("u42","memories"), q)     │
+│     可选：由工具 / middleware / 业务决定是否读取 │
 │     · KV 直查：用户偏好、模板               │
 │     · EmbeddingBackend.search(q) 取 top-k 语义记忆 │
 │     合并进 system prompt                    │
@@ -134,7 +139,7 @@
 ### 2.1 关键不变量
 
 - **写顺序**：先 `put_writes`（节点级）→ 再 `put`（图级），保证崩溃中点可恢复。
-- **读顺序**：先 Checkpointer（thread 内强一致）→ 再 Store（跨 thread 最终一致）→ 最后 Embedding（语义召回）。
+- **典型访问顺序**：先 Checkpointer 恢复 thread 内 state，再按需读 Store / Embedding 补充长期记忆；这是运行时顺序，不是模块依赖关系。
 - **投影只读**：Middleware 不允许写回 state，否则破坏 checkpoint 的 replayability。
 
 ---
