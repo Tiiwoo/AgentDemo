@@ -192,7 +192,7 @@ class StoreItem:
     created_at: datetime
     updated_at: datetime
 
-class BaseCustomStore(ABC):
+class BaseCustomStore(BaseStore, ABC):
     """分布式 Store 基类。
 
     职责：跨 thread 的长期记忆 KV 存储。
@@ -203,10 +203,24 @@ class BaseCustomStore(ABC):
 
     # ── KV 基础操作 ──
     @abstractmethod
-    def put(self, namespace: tuple[str, ...], key: str, value: dict) -> None: ...
+    def put(
+        self,
+        namespace: tuple[str, ...],
+        key: str,
+        value: dict,
+        *,
+        index=None,
+        ttl: float | None = None,
+    ) -> None: ...
 
     @abstractmethod
-    def get(self, namespace: tuple[str, ...], key: str) -> StoreItem | None: ...
+    def get(
+        self,
+        namespace: tuple[str, ...],
+        key: str,
+        *,
+        refresh_ttl: bool = True,
+    ) -> StoreItem | None: ...
 
     @abstractmethod
     def delete(self, namespace: tuple[str, ...], key: str) -> None: ...
@@ -216,13 +230,29 @@ class BaseCustomStore(ABC):
                   limit: int = 100, offset: int = 0) -> list[StoreItem]: ...
 
     @abstractmethod
-    def list_namespaces(self,
-                        prefix: tuple[str, ...] = ()) -> list[tuple[str, ...]]: ...
+    def list_namespaces(
+        self,
+        prefix: tuple[str, ...] = (),
+        *,
+        match_conditions=None,
+        max_depth: int | None = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> list[tuple[str, ...]]: ...
 
     # ── 搜索（语义 or 关键词） ──
-    def search(self, namespace: tuple[str, ...], query: str,
-               limit: int = 5, embed_key: str = "text") -> list[StoreItem]:
-        """有 embedding_backend 走语义搜索，否则走 JSONB 文本匹配。
+    def search(
+        self,
+        namespace_prefix: tuple[str, ...] | None = None,
+        query: str | None = None,
+        *,
+        namespace: tuple[str, ...] | None = None,
+        filter: dict[str, Any] | None = None,
+        limit: int = 10,
+        offset: int = 0,
+        embed_key: str = "text",
+    ) -> list[StoreItem]:
+        """有 embedding_backend 且 query 非空时走语义搜索，否则走文本降级。
 
         embed_key: value dict 中用于 embedding 的字段名，默认 "text"。
         降级方案：无 embedding_backend 时，用 SQL 的
@@ -399,13 +429,13 @@ def create_summarization_hook(
     流程：
     1. 消息数 <= trigger_threshold → 不处理
     2. 超过阈值 → 把老消息（除最近 keep_recent 条）送给 summary_model 生成摘要
-    3. 用 RemoveMessage 删除老消息，插入摘要作为 SystemMessage
+    3. 返回 system + 摘要 + 最近消息到 llm_input_messages，不污染持久 state
     """
 ```
 
 实现要点：
-- 摘要结果作为 `SystemMessage(f"之前的对话摘要：{summary}")` 插入
-- 使用 `RemoveMessage(id=msg.id)` 标记删除，LangGraph reducer 会处理
+- 摘要结果作为 `SystemMessage(f"之前的对话摘要：{summary}")` 投影给本次 LLM 调用
+- 默认不使用 `RemoveMessage` 写回 state；需要永久压缩时再显式实现删除语义
 - 摘要模型建议用小模型（如 gpt-4o-mini / 公司内部小模型）
 
 ### 6.4 两种策略的选择建议
@@ -503,7 +533,7 @@ def create_config_assistant(
     model,
     tools: list,
     checkpointer: BaseCustomCheckpointer,
-    store: BaseCustomStore,
+    store: BaseStore | None = None,
     hook: Callable | None = None,
     distributed_lock: DistributedLock | None = None,
 ) -> CompiledGraph:

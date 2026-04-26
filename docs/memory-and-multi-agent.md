@@ -122,7 +122,7 @@ LangGraph 1.x 提供的钩子，**每次调 LLM 之前触发**，可以改写 me
 ```python
 def my_hook(state) -> dict:
     new_messages = ...  # 你要送进 LLM 的版本
-    return {"messages": new_messages}
+    return {"llm_input_messages": new_messages}
 
 agent = create_agent(
     model=...,
@@ -146,18 +146,19 @@ def trim_hook(state):
         allow_partial=False,
         start_on="human",       # 截断后开头必须是 human
     )
-    return {"messages": trimmed}
+    return {"llm_input_messages": trimmed}
 ```
 
 注意细节：
 - `start_on="human"` —— LLM 要求对话以 human 开头
 - `include_system=True` —— system prompt 永远保留
 - 小心 **AIMessage 和 ToolMessage 配对** —— 不能砍掉 AIMessage 留下孤儿 ToolMessage
+- 返回 `llm_input_messages` 只影响本次模型输入，不会把裁剪结果写回 checkpoint
 
 ### Summarization 模式
 
 ```python
-from langchain_core.messages import RemoveMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 
 def summarize_hook(state):
     messages = state["messages"]
@@ -165,20 +166,26 @@ def summarize_hook(state):
         return {}  # 不改
 
     old_messages = messages[:-6]
+    recent_messages = messages[-6:]
     summary = summarizer_model.invoke([
-        SystemMessage("简明总结以下对话："),
-        *old_messages,
+        HumanMessage(content="简明总结以下对话：\n\n" + format_messages(old_messages))
     ])
 
     return {
-        "messages": [
-            *[RemoveMessage(id=m.id) for m in old_messages],
+        "llm_input_messages": [
             SystemMessage(f"之前的对话摘要：{summary.content}"),
+            *recent_messages,
         ]
     }
 ```
 
-`RemoveMessage` 是 LangGraph 的特殊标记，告诉 reducer "删掉 id 匹配的消息"。
+这同样是**投影模式**：checkpoint 仍保存全量历史，模型只看到“摘要 + 最近消息”。
+如果要永久压缩 state，才需要额外使用 `RemoveMessage` 写回删除语义；默认建议先用投影，
+因为它可恢复、风险更低。
+
+工具调用场景还要注意窗口边界：`recent_messages` 不能以孤立的 `ToolMessage` 开头，
+也不能保留 tool result 却丢掉前面的 `AIMessage.tool_calls`。实际实现里应把切分点向前移动，
+直到 AI/tool 消息对完整为止。
 
 ---
 
