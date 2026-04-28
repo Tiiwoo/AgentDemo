@@ -11,10 +11,12 @@ services:
       - pgdata:/var/lib/postgresql/data
 
   redis:
-    image: redis:7-alpine
+    # redis-stack 自带 RediSearch + RedisJSON，支持向量索引（FT.CREATE ... VECTOR HNSW）
+    # 公司分布式 Redis 同样启用了 RediSearch 模块，本地用 redis-stack 对齐
+    image: redis/redis-stack:7.4.0-v0
     ports:
-      - "6379:6379"
-    command: redis-server --appendonly yes
+      - "6379:6379"   # Redis 协议
+      - "8001:8001"   # RedisInsight Web UI（可选）
     volumes:
       - redisdata:/data
 
